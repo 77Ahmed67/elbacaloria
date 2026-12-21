@@ -1,0 +1,6 @@
+{
+  "name": "مَدار — منصة شرح الدروس التفاعلية",
+  "description": "منصة تعليمية عربية لشرح الدروس العلمية والرياضية والبرمجية بخطوات واضحة ومحاكيات تفاعلية وأمثلة محلولة واختبارات سريعة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
