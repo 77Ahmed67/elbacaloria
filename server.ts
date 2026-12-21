@@ -130,6 +130,7 @@ function buildTeacherSystemInstruction(body: TeacherChatBody): string {
     body.lessonTitle ? `عنوان الدرس الحالي: ${body.lessonTitle}.` : '',
     body.lessonSummary ? `ملخص محاور الدرس: ${body.lessonSummary}.` : '',
     `أسلوب الشرح المطلوب الآن: ${modeInstructions[activeMode]}`,
+    'اكتب القوانين والمعادلات برموز واضحة ومقروءة مباشرة مثل (f(x) = ax² + bx + c، a ≠ 0، x = -b / (2a)) وتجنب رموز LaTeX مثل $ أو \\frac أو \\neq.',
     'أجب بتنسيق Markdown بسيط ومنظم.',
   ]
     .filter(Boolean)
@@ -166,10 +167,13 @@ async function startServer() {
     res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
   });
 
-  // Return clean JSON on malformed JSON request bodies
-  app.use('/api', (err: Error, _req: Request, res: Response, next: express.NextFunction) => {
+  // Return clean JSON on malformed or oversized JSON request bodies
+  app.use('/api', (err: Error & { status?: number; type?: string }, _req: Request, res: Response, next: express.NextFunction) => {
     if (err) {
-      res.status(400).json({ error: 'بيانات الطلب غير صالحة.' });
+      const isTooLarge = err.status === 413 || err.type === 'entity.too.large';
+      res.status(isTooLarge ? 413 : 400).json({
+        error: isTooLarge ? 'حجم الطلب أو التسجيل الصوتي كبير جدًا.' : 'بيانات الطلب غير صالحة.',
+      });
       return;
     }
     next();
@@ -198,8 +202,17 @@ async function startServer() {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
+    let clientClosed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
+    });
+
     const writeEvent = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      if (!clientClosed && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
     };
 
     try {
@@ -214,22 +227,27 @@ async function startServer() {
 
       let emitted = false;
       for await (const event of stream) {
+        if (clientClosed) break;
         if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
           emitted = true;
           writeEvent({ type: 'delta', text: event.delta.text });
         }
       }
 
-      if (!emitted) {
-        writeEvent({ type: 'error', message: 'لم يصل رد من المعلم هذه المرة. يُرجى المحاولة مجددًا.' });
-      } else {
-        writeEvent({ type: 'done' });
+      if (!clientClosed) {
+        if (!emitted) {
+          writeEvent({ type: 'error', message: 'لم يصل رد من المعلم هذه المرة. يُرجى المحاولة مجددًا.' });
+        } else {
+          writeEvent({ type: 'done' });
+        }
+        if (!res.writableEnded) res.end();
       }
-      res.end();
     } catch (err) {
-      const mapped = mapGeminiError(err);
-      writeEvent({ type: 'error', message: mapped.message });
-      res.end();
+      if (!clientClosed) {
+        const mapped = mapGeminiError(err);
+        writeEvent({ type: 'error', message: mapped.message });
+        if (!res.writableEnded) res.end();
+      }
     }
   });
 
@@ -473,7 +491,7 @@ async function startServer() {
       studentAnswer?: string;
     };
 
-    const studentAnswer = String(body.studentAnswer ?? '').trim();
+    const studentAnswer = String(body.studentAnswer ?? '').trim().slice(0, 2000);
     if (!studentAnswer) {
       res.status(400).json({ error: 'لم يتم التقاط إجابة الطالب.' });
       return;
@@ -556,7 +574,7 @@ async function startServer() {
       recentQa?: Array<{ question: string; answer: string }>;
     };
 
-    const studentQuestion = String(body.studentQuestion ?? '').trim();
+    const studentQuestion = String(body.studentQuestion ?? '').trim().slice(0, 2000);
     if (!studentQuestion) {
       res.status(400).json({ error: 'اكتب أو سجّل سؤالك أولًا.' });
       return;
@@ -574,12 +592,20 @@ async function startServer() {
     const recentText = Array.isArray(body.recentQa) && body.recentQa.length > 0
       ? body.recentQa
           .slice(-4)
-          .map((item) => `سؤال الطالب السابق: ${item.question}\nرد الأستاذ: ${item.answer}`)
+          .filter((item) => item && typeof item.question === 'string' && typeof item.answer === 'string')
+          .map(
+            (item) =>
+              `سؤال الطالب السابق: ${item.question.slice(0, 800)}\nرد الأستاذ: ${item.answer.slice(0, 1000)}`
+          )
           .join('\n\n')
       : '';
 
     const boardContext = Array.isArray(body.partBoardLines) && body.partBoardLines.length > 0
-      ? body.partBoardLines.join('\n- ')
+      ? body.partBoardLines
+          .slice(0, 8)
+          .map((line) => String(line ?? '').trim().slice(0, 400))
+          .filter(Boolean)
+          .join('\n- ')
       : '';
 
     try {
@@ -702,12 +728,29 @@ async function startServer() {
   // 6. Arabic Student Voice Transcription (`gemini-3.5-transcribe` on v1beta)
   // =========================================================================
   app.post('/api/whiteboard/transcribe', async (req: Request, res: Response) => {
+    const ALLOWED_AUDIO_MIMES = new Set([
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg',
+      'audio/wav',
+      'audio/mpeg',
+      'audio/x-m4a',
+      'audio/mp3',
+    ]);
     const body = (req.body ?? {}) as { audioBase64?: string; mimeType?: string };
     const base64Data = String(body.audioBase64 ?? '').trim();
-    const mimeType = String(body.mimeType ?? 'audio/webm').split(';')[0].trim();
+    const mimeType = String(body.mimeType ?? 'audio/webm').split(';')[0].trim().toLowerCase();
 
     if (!base64Data) {
       res.status(400).json({ error: 'لا يوجد تسجيل صوتي لتفريغه.' });
+      return;
+    }
+    if (!ALLOWED_AUDIO_MIMES.has(mimeType)) {
+      res.status(400).json({ error: 'صيغة التسجيل الصوتي غير مدعومة.' });
+      return;
+    }
+    if (base64Data.length > 6_000_000) {
+      res.status(413).json({ error: 'التسجيل الصوتي أطول من المسموح به. سجّل مقطعًا أقصر.' });
       return;
     }
 

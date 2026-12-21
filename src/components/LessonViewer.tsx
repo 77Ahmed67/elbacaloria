@@ -84,11 +84,14 @@ export function LessonViewer({
     setQuizQuestions(lesson.quiz);
     setAnswers({});
     setQuizError('');
-    setNoteDraft(note);
     setNoteSavedFlag(false);
-  }, [lesson.id, lesson.quiz, note]);
+  }, [lesson.id]);
 
-  const subject = SUBJECT_MAP[lesson.subject];
+  useEffect(() => {
+    setNoteDraft(note);
+  }, [lesson.id, note]);
+
+  const subject = SUBJECT_MAP[lesson.subject] ?? SUBJECT_MAP.biology;
   const track = lesson.track ? TRACK_MAP[lesson.track] : undefined;
 
   const tabs: { id: LessonTab; label: string }[] = [

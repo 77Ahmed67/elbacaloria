@@ -661,7 +661,7 @@ export default function App() {
             {myLessonsList.length > 0 ? (
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {myLessonsList.map((lesson) => {
-                  const subj = SUBJECT_MAP[lesson.subject];
+                  const subj = SUBJECT_MAP[lesson.subject] ?? SUBJECT_MAP.biology;
                   const track = lesson.track ? TRACK_MAP[lesson.track] : undefined;
                   return (
                     <article key={lesson.id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">

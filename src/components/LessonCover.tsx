@@ -10,7 +10,7 @@ interface LessonCoverProps {
 
 export function LessonCover({ lesson, className = 'aspect-[4/3]' }: LessonCoverProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const subject = SUBJECT_MAP[lesson.subject];
+  const subject = SUBJECT_MAP[lesson.subject] ?? SUBJECT_MAP.biology;
 
   if (lesson.image && !imgFailed) {
     return (

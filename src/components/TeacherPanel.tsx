@@ -113,10 +113,21 @@ export function TeacherPanel({
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const autoStartRanRef = useRef<string | null>(null);
 
-  // Sync messages when context changes
+  const stopSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingId(null);
+  };
+
+  // Sync messages and stop active streams/dictation when context changes
   useEffect(() => {
     stopSpeech();
     abortRef.current?.abort();
+    abortRef.current = null;
+    recognitionRef.current?.stop();
+    setIsStreaming(false);
+    setIsListening(false);
     setMessages(loadHistory(contextKey));
     setError('');
     setInput('');
@@ -142,13 +153,6 @@ export function TeacherPanel({
       recognitionRef.current?.stop();
     };
   }, []);
-
-  const stopSpeech = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeakingId(null);
-  };
 
   const toggleSpeak = (msg: ChatMessage) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -299,6 +303,29 @@ export function TeacherPanel({
       let buffer = '';
       let streamError = '';
 
+      const processChunk = (chunk: string) => {
+        const line = chunk.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) return;
+        try {
+          const payload = JSON.parse(jsonStr) as {
+            type: 'delta' | 'done' | 'error';
+            text?: string;
+            message?: string;
+          };
+          if (payload.type === 'delta' && payload.text) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
+            );
+          } else if (payload.type === 'error' && payload.message) {
+            streamError = payload.message;
+          }
+        } catch {
+          // Skip malformed SSE line
+        }
+      };
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -308,27 +335,11 @@ export function TeacherPanel({
         buffer = parts.pop() ?? '';
 
         for (const chunk of parts) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          try {
-            const payload = JSON.parse(jsonStr) as {
-              type: 'delta' | 'done' | 'error';
-              text?: string;
-              message?: string;
-            };
-            if (payload.type === 'delta' && payload.text) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === assistantId ? { ...m, text: m.text + payload.text } : m))
-              );
-            } else if (payload.type === 'error' && payload.message) {
-              streamError = payload.message;
-            }
-          } catch {
-            // Skip malformed SSE line
-          }
+          processChunk(chunk);
         }
+      }
+      if (buffer.trim()) {
+        processChunk(buffer);
       }
 
       if (streamError) {

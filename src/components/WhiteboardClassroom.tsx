@@ -100,6 +100,7 @@ export function WhiteboardClassroom({
   const [midQaList, setMidQaList] = useState<MidLessonQa[]>([]);
   const [midQuestionInput, setMidQuestionInput] = useState('');
   const [isAnsweringQa, setIsAnsweringQa] = useState(false);
+  const [recordingPurpose, setRecordingPurpose] = useState<'answer' | 'question'>('answer');
   const [error, setError] = useState('');
 
   // Refs for cleanup and audio sequencing
@@ -285,6 +286,8 @@ export function WhiteboardClassroom({
       setTypedAnswer('');
       setMidQaList([]);
       setMidQuestionInput('');
+      setIsAnsweringQa(false);
+      setIsTranscribing(false);
       setError('');
 
       // Write lines sequentially on the empty whiteboard
@@ -315,6 +318,7 @@ export function WhiteboardClassroom({
       const token = ++stageTokenRef.current;
       clearLineTimer();
       stopAllAudio();
+      setIsAnsweringQa(false);
       setVisibleLinesCount(part.boardLines.length);
       setShowExample(true);
       setStage('example');
@@ -328,6 +332,7 @@ export function WhiteboardClassroom({
       const token = ++stageTokenRef.current;
       clearLineTimer();
       stopAllAudio();
+      setIsAnsweringQa(false);
       setVisibleLinesCount(part.boardLines.length);
       setShowExample(true);
       setShowQuestion(true);
@@ -341,9 +346,15 @@ export function WhiteboardClassroom({
 
   // Start lesson on empty whiteboard
   const startLesson = useCallback(async () => {
+    const planToken = ++stageTokenRef.current;
+    clearLineTimer();
+    stopAllAudio();
+    stopRecordingTracks();
     setStage('loading');
     setError('');
     setParts([]);
+    setIsAnsweringQa(false);
+    setIsTranscribing(false);
     setCurrentCaption('الأستاذ بيجهّز خطة الدرس والسبورة...');
 
     const result = await postJsonWithRetry<{
@@ -361,6 +372,8 @@ export function WhiteboardClassroom({
       { retries: 2, timeoutMs: 45000 }
     );
 
+    if (planToken !== stageTokenRef.current) return;
+
     if (!result.ok || !result.data?.parts || result.data.parts.length === 0) {
       setError(result.error || 'تعذّر تحضير الدرس على السبورة الآن.');
       setStage('idle');
@@ -371,7 +384,17 @@ export function WhiteboardClassroom({
     setParts(result.data.parts);
     setClosingScript(result.data.closingScript || 'أحسنت جدًا! خلصنا الدرس كله.');
     await enterExplainStage(result.data.parts[0], 0);
-  }, [subjectName, trackName, unitTitle, lessonTitle, lessonSummary, enterExplainStage]);
+  }, [
+    subjectName,
+    trackName,
+    unitTitle,
+    lessonTitle,
+    lessonSummary,
+    clearLineTimer,
+    stopAllAudio,
+    stopRecordingTracks,
+    enterExplainStage,
+  ]);
 
   useEffect(() => {
     if (autoStart && autoStartRanRef.current !== lessonKey && stage === 'idle') {
@@ -457,10 +480,7 @@ export function WhiteboardClassroom({
         { retries: 1, timeoutMs: 30000 }
       );
 
-      if (token !== stageTokenRef.current) {
-        setIsAnsweringQa(false);
-        return;
-      }
+      if (token !== stageTokenRef.current) return;
 
       setIsAnsweringQa(false);
       if (!result.ok || !result.data?.answerScript) {
@@ -493,6 +513,8 @@ export function WhiteboardClassroom({
   // Record student voice with MediaRecorder -> Gemini 3.5 Transcribe
   const startRecording = async (purpose: 'answer' | 'question' = 'answer') => {
     recordingPurposeRef.current = purpose;
+    setRecordingPurpose(purpose);
+    const recToken = stageTokenRef.current;
     setError('');
     stopAllAudio();
 
@@ -503,6 +525,10 @@ export function WhiteboardClassroom({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recToken !== stageTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       mediaStreamRef.current = stream;
 
       const preferredMime = MediaRecorder.isTypeSupported('audio/webm')
@@ -525,6 +551,7 @@ export function WhiteboardClassroom({
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
         const recordedPurpose = recordingPurposeRef.current;
         stopRecordingTracks();
+        if (recToken !== stageTokenRef.current) return;
         if (blob.size < 400) {
           setError('التسجيل قصير جدًا، اضغط على المايك وتكلم بوضوح.');
           return;
@@ -538,6 +565,7 @@ export function WhiteboardClassroom({
             { audioBase64, mimeType },
             { retries: 1, timeoutMs: 30000 }
           );
+          if (recToken !== stageTokenRef.current) return;
           if (!result.ok) {
             setError(result.error || 'تعذّر تفريغ الصوت. جرّب مرة أخرى أو اكتب كلامك.');
             setIsTranscribing(false);
@@ -555,6 +583,7 @@ export function WhiteboardClassroom({
             await evaluateAnswer(spoken);
           }
         } catch {
+          if (recToken !== stageTokenRef.current) return;
           setIsTranscribing(false);
           setError('حدث خطأ أثناء معالجة الصوت.');
         }
@@ -619,7 +648,7 @@ export function WhiteboardClassroom({
             <div className="ml-2 hidden items-center gap-1.5 sm:flex" aria-label="تقدم الدرس">
               {parts.map((p, idx) => (
                 <button
-                  key={p.title}
+                  key={`${idx}-${p.title}`}
                   type="button"
                   title={p.title}
                   onClick={() => void enterExplainStage(p, idx)}
@@ -833,7 +862,7 @@ export function WhiteboardClassroom({
               <div className="mb-2 text-xs font-bold text-slate-500">الأجزاء التي أنهيناها معًا</div>
               <ul className="space-y-2 text-sm font-medium text-slate-800">
                 {parts.map((p, idx) => (
-                  <li key={p.title} className="flex items-center gap-2">
+                  <li key={`${idx}-${p.title}`} className="flex items-center gap-2">
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                     <span>
                       {idx + 1}. {p.title}
@@ -935,7 +964,7 @@ export function WhiteboardClassroom({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {/* Primary Voice Answer Control */}
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {isRecording && recordingPurposeRef.current === 'answer' ? (
+                  {isRecording && recordingPurpose === 'answer' ? (
                     <button
                       type="button"
                       onClick={stopRecordingAndSubmit}
@@ -951,12 +980,12 @@ export function WhiteboardClassroom({
                       onClick={() => void startRecording('answer')}
                       className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-sky-700 disabled:bg-slate-400 whitespace-nowrap"
                     >
-                      {isTranscribing ? (
+                      {isTranscribing && recordingPurpose === 'answer' ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
                         <Mic className="h-4 w-4" />
                       )}
-                      {isTranscribing
+                      {isTranscribing && recordingPurpose === 'answer'
                         ? 'جاري سماع إجابتك...'
                         : stage === 'feedback'
                         ? 'جاوب بصوتك مرة تانية'
@@ -1029,7 +1058,7 @@ export function WhiteboardClassroom({
               }}
               className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
             >
-              {isRecording && recordingPurposeRef.current === 'question' ? (
+              {isRecording && recordingPurpose === 'question' ? (
                 <button
                   type="button"
                   onClick={stopRecordingAndSubmit}
@@ -1046,8 +1075,12 @@ export function WhiteboardClassroom({
                   aria-label="اسأل الأستاذ بصوتك"
                   className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap"
                 >
-                  <Mic className="h-3.5 w-3.5" />
-                  اسأل بصوتك
+                  {isTranscribing && recordingPurpose === 'question' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                  {isTranscribing && recordingPurpose === 'question' ? 'جاري السماع...' : 'اسأل بصوتك'}
                 </button>
               )}
 
