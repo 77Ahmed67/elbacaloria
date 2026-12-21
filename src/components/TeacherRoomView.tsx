@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
 import { SUBJECTS, SUBJECT_MAP, TRACK_MAP } from '../data/lessons';
 import type { SubjectId } from '../types/lesson';
 import { TeacherPanel } from './TeacherPanel';
@@ -7,6 +8,8 @@ import { WhiteboardClassroom } from './WhiteboardClassroom';
 export function TeacherRoomView() {
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('arabic');
   const [roomMode, setRoomMode] = useState<'whiteboard' | 'chat'>('whiteboard');
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [sidebarTerm, setSidebarTerm] = useState<'all' | 'term1' | 'term2'>('all');
   const subject = SUBJECT_MAP[selectedSubjectId];
 
   const allUnitLessons = useMemo(
@@ -15,10 +18,29 @@ export function TeacherRoomView() {
         u.lessons.map((l) => ({
           ...l,
           unitTitle: u.title,
+          term: u.term ?? 'full',
         }))
       ),
     [subject]
   );
+
+  const visibleUnits = useMemo(() => {
+    const q = sidebarSearch.trim().toLowerCase();
+    return subject.units
+      .filter((u) => sidebarTerm === 'all' || !u.term || u.term === 'full' || u.term === sidebarTerm)
+      .map((u) => ({
+        ...u,
+        lessons: q
+          ? u.lessons.filter(
+              (l) =>
+                l.title.toLowerCase().includes(q) ||
+                l.summary.toLowerCase().includes(q) ||
+                u.title.toLowerCase().includes(q)
+            )
+          : u.lessons,
+      }))
+      .filter((u) => u.lessons.length > 0);
+  }, [subject, sidebarSearch, sidebarTerm]);
 
   const [selectedLessonId, setSelectedLessonId] = useState<string>(allUnitLessons[0]?.id ?? '');
 
@@ -27,6 +49,8 @@ export function TeacherRoomView() {
 
   const handleSubjectChange = (nextId: SubjectId) => {
     setSelectedSubjectId(nextId);
+    setSidebarSearch('');
+    setSidebarTerm('all');
     const first = SUBJECT_MAP[nextId].units[0]?.lessons[0];
     if (first) setSelectedLessonId(first.id);
   };
@@ -84,31 +108,67 @@ export function TeacherRoomView() {
             </select>
           </div>
 
-          <div className="max-h-[460px] space-y-4 overflow-y-auto pl-1">
-            {subject.units.map((unit) => (
-              <div key={unit.title}>
-                <h2 className="mb-2 text-xs font-bold text-slate-500">{unit.title}</h2>
-                <div className="space-y-1.5">
-                  {unit.lessons.map((lesson) => {
-                    const active = currentLesson?.id === lesson.id;
-                    return (
-                      <button
-                        key={lesson.id}
-                        type="button"
-                        onClick={() => setSelectedLessonId(lesson.id)}
-                        className={`block w-full cursor-pointer rounded-lg border px-3 py-2.5 text-right text-xs font-semibold leading-5 transition-colors ${
-                          active
-                            ? 'border-sky-300 bg-sky-50 text-sky-900'
-                            : 'border-transparent bg-slate-50 text-slate-700 hover:border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {lesson.title}
-                      </button>
-                    );
-                  })}
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={sidebarSearch}
+                onChange={(e) => setSidebarSearch(e.target.value)}
+                placeholder="ابحث داخل المادة..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+              {([
+                { id: 'all', label: 'الكل' },
+                { id: 'term1', label: 'ترم 1' },
+                { id: 'term2', label: 'ترم 2' },
+              ] as const).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSidebarTerm(t.id)}
+                  className={`cursor-pointer rounded-md py-1 transition-colors ${
+                    sidebarTerm === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-h-[440px] space-y-4 overflow-y-auto pl-1">
+            {visibleUnits.length > 0 ? (
+              visibleUnits.map((unit) => (
+                <div key={unit.title}>
+                  <h2 className="mb-2 text-xs font-bold text-slate-500">{unit.title}</h2>
+                  <div className="space-y-1.5">
+                    {unit.lessons.map((lesson) => {
+                      const active = currentLesson?.id === lesson.id;
+                      return (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => setSelectedLessonId(lesson.id)}
+                          className={`block w-full cursor-pointer rounded-lg border px-3 py-2.5 text-right text-xs font-semibold leading-5 transition-colors ${
+                            active
+                              ? 'border-sky-300 bg-sky-50 text-sky-900'
+                              : 'border-transparent bg-slate-50 text-slate-700 hover:border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {lesson.title}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+            ) : (
+              <p className="py-6 text-center text-xs text-slate-500">لا توجد دروس مطابقة للبحث.</p>
+            )}
           </div>
         </aside>
 

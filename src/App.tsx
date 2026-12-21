@@ -15,7 +15,7 @@ import {
   TRACKS,
   TRACK_MAP,
 } from './data/lessons';
-import type { AppView, Lesson, TrackId } from './types/lesson';
+import type { AppView, CurriculumTerm, Lesson, TrackId } from './types/lesson';
 import { Header } from './components/Header';
 import { LessonCover } from './components/LessonCover';
 import { LessonViewer } from './components/LessonViewer';
@@ -45,6 +45,7 @@ export default function App() {
   const [autoStartTeacher, setAutoStartTeacher] = useState(false);
 
   const [trackFilter, setTrackFilter] = useState<'all' | TrackId>('all');
+  const [termFilter, setTermFilter] = useState<'all' | 'term1' | 'term2'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedSubjectIds, setExpandedSubjectIds] = useState<string[]>([
     'arabic',
@@ -101,13 +102,21 @@ export default function App() {
 
   const allLessons = useMemo(() => [...customLessons, ...INITIAL_LESSONS], [customLessons]);
 
+  const termMatches = (term?: CurriculumTerm) => {
+    if (termFilter === 'all') return true;
+    if (!term || term === 'full') return true;
+    return term === termFilter;
+  };
+
   const filteredSubjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return SUBJECTS.filter((s) => {
       if (trackFilter !== 'all' && s.track !== trackFilter) return false;
+      const unitsInTerm = s.units.filter((u) => termMatches(u.term));
+      if (unitsInTerm.length === 0) return false;
       if (!q) return true;
       const inSubject = s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q);
-      const inUnits = s.units.some(
+      const inUnits = unitsInTerm.some(
         (u) =>
           u.title.toLowerCase().includes(q) ||
           u.lessons.some(
@@ -116,14 +125,14 @@ export default function App() {
       );
       return inSubject || inUnits;
     });
-  }, [trackFilter, searchQuery]);
+  }, [trackFilter, termFilter, searchQuery]);
 
-  const interactiveCount = useMemo(
-    () => allLessons.filter((l) => Boolean(l.simulation)).length,
-    [allLessons]
+  const totalUnitsCount = useMemo(
+    () => SUBJECTS.reduce((sum, s) => sum + s.units.length, 0),
+    []
   );
 
-  const coreSubjectCount = SUBJECTS.filter((s) => s.id !== 'science').length;
+  const coreSubjectCount = SUBJECTS.length;
 
   const selectedLesson = useMemo(
     () => allLessons.find((l) => l.id === selectedLessonId) ?? null,
@@ -266,9 +275,9 @@ export default function App() {
                   </div>
                   <div>
                     <div className="font-display text-2xl font-extrabold text-slate-900 tabular-nums">
-                      {interactiveCount}
+                      {totalUnitsCount}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">تجربة ومحاكاة تفاعلية</div>
+                    <div className="mt-1 text-xs text-slate-500">وحدة وفصل دراسي</div>
                   </div>
                   <div>
                     <div className="font-display text-2xl font-extrabold text-sky-700 tabular-nums">
@@ -305,7 +314,7 @@ export default function App() {
               </div>
 
               {/* Track Segmented Controls */}
-              <div className="mb-8 flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/60 p-1">
+              <div className="mb-4 flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-200/60 p-1">
                 <button
                   type="button"
                   onClick={() => setTrackFilter('all')}
@@ -329,14 +338,60 @@ export default function App() {
                 ))}
               </div>
 
+              {/* Term filter + Expand/Collapse controls */}
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
+                  {([
+                    { id: 'all', label: 'الترمين معًا' },
+                    { id: 'term1', label: 'الترم الأول' },
+                    { id: 'term2', label: 'الترم الثاني' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTermFilter(opt.id)}
+                      className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        termFilter === opt.id
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-4 text-xs">
+                  <span className="text-slate-500 tabular-nums">
+                    المعروض: {filteredSubjects.length} مادة
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedSubjectIds((prev) =>
+                        prev.length >= filteredSubjects.length
+                          ? []
+                          : filteredSubjects.map((s) => s.id)
+                      )
+                    }
+                    className="cursor-pointer font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                  >
+                    {expandedSubjectIds.length >= filteredSubjects.length && filteredSubjects.length > 0
+                      ? 'طي الكل'
+                      : 'توسيع كل المواد'}
+                  </button>
+                </div>
+              </div>
+
               {/* Subject Accordions with Full Units & Lessons */}
               {filteredSubjects.length > 0 ? (
                 <div className="space-y-4">
                   {filteredSubjects.map((subj) => {
                     const q = searchQuery.trim().toLowerCase();
                     const isExpanded = Boolean(q) || expandedSubjectIds.includes(subj.id) || trackFilter !== 'all';
-                    const lessonCount = subj.units.reduce((sum, u) => sum + u.lessons.length, 0);
-                    const doneInSubj = subj.units
+                    const visibleUnits = subj.units.filter((u) => termMatches(u.term));
+                    const lessonCount = visibleUnits.reduce((sum, u) => sum + u.lessons.length, 0);
+                    const doneInSubj = visibleUnits
                       .flatMap((u) => u.lessons)
                       .filter((l) => completedIds.includes(l.id)).length;
 
@@ -354,9 +409,9 @@ export default function App() {
                             <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                               <span className={`font-semibold ${subj.accentText}`}>{subj.trackLabel}</span>
                               <span aria-hidden="true">·</span>
-                              <span className="tabular-nums">{subj.units.length} وحدات</span>
+                              <span className="tabular-nums">{visibleUnits.length} وحدات</span>
                               <span aria-hidden="true">·</span>
-                              <span className="tabular-nums">{lessonCount} دروس</span>
+                              <span className="tabular-nums">{lessonCount} درس</span>
                               {doneInSubj > 0 && (
                                 <>
                                   <span aria-hidden="true">·</span>
@@ -380,7 +435,7 @@ export default function App() {
                         {isExpanded && (
                           <div className="border-t border-slate-100 bg-slate-50/50 px-6 py-5">
                             <div className="space-y-6">
-                              {subj.units.map((unit) => {
+                              {visibleUnits.map((unit) => {
                                 const visibleLessons = q
                                   ? unit.lessons.filter(
                                       (l) =>
@@ -394,9 +449,14 @@ export default function App() {
 
                                 return (
                                   <div key={unit.title}>
-                                    <h4 className="mb-3 text-sm font-bold text-slate-800">
-                                      {unit.title}
-                                    </h4>
+                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                      <h4 className="text-sm font-bold text-slate-800">
+                                        {unit.title}
+                                      </h4>
+                                      <span className="text-xs text-slate-500 tabular-nums">
+                                        {visibleLessons.length} دروس
+                                      </span>
+                                    </div>
                                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                                       {visibleLessons.map((item) => {
                                         const done = completedIds.includes(item.id);
@@ -482,7 +542,7 @@ export default function App() {
                   <p className="text-base font-semibold text-slate-800">لا توجد دروس مطابقة لبحثك.</p>
                   <button
                     type="button"
-                    onClick={() => { setSearchQuery(''); setTrackFilter('all'); }}
+                    onClick={() => { setSearchQuery(''); setTrackFilter('all'); setTermFilter('all'); }}
                     className="mt-4 cursor-pointer text-sm font-semibold text-sky-700 hover:underline"
                   >
                     عرض المنهج كاملًا

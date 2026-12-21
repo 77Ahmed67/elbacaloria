@@ -4,16 +4,22 @@ export type SubjectId =
   | 'history'
   | 'physics'
   | 'math'
+  | 'biology'
   | 'programming'
   | 'chemistry'
   | 'accounting'
   | 'business'
   | 'psychology'
+  | 'geography'
   | 'french'
+  | 'financial-literacy'
   | 'religion'
+  | 'national-education'
   | 'science';
 
 export type TrackId = 'core' | 'medicine' | 'engineering' | 'business' | 'arts' | 'non-graded';
+
+export type CurriculumTerm = 'term1' | 'term2' | 'full';
 
 export type SimulationKind =
   | 'parabola'
@@ -63,6 +69,7 @@ export interface Lesson {
   subject: SubjectId;
   track?: TrackId;
   unit?: string;
+  term?: CurriculumTerm;
   level: string;
   durationMinutes: number;
   image?: string;
@@ -88,6 +95,7 @@ export interface SubjectMeta {
   accentBg: string;
   units: {
     title: string;
+    term?: CurriculumTerm;
     lessons: {
       id: string;
       title: string;
